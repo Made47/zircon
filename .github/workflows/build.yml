@@ -1,0 +1,172 @@
+# Budowanie zirconctl + zircon-gui na Linux / Windows / macOS (x86-64 i ARM64).
+# Uruchamia się przy każdym pushu, ręcznie (Actions → Build → Run workflow)
+# oraz przy tagu v* (np. v1.1.0) – wtedy paczki trafiają też do GitHub Release.
+# Windows: paczka .zip (bez instalacji) i instalator -setup.exe (Inno Setup).
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  QT_VERSION: "6.8.3"
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p zircon-core -p zirconctl
+
+  linux:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04,     arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Qt 6 z repozytorium Ubuntu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-dialogs \
+            qml6-module-qtquick-layouts qml6-module-qtquick-window qml6-module-qtquick-templates \
+            qml6-module-qtqml-workerscript libgl-dev
+      - run: cargo build --release --locked || cargo build --release
+      - name: Paczka
+        run: |
+          N=zircon-linux-${{ matrix.arch }}
+          mkdir -p $N
+          cp target/release/zirconctl target/release/zircon-gui $N/
+          cp dist/70-zircon.rules dist/zircon-gui.desktop packaging/linux/install-bin.sh README.md $N/
+          mv $N/install-bin.sh $N/install.sh
+          tar czf $N.tar.gz $N
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zircon-linux-${{ matrix.arch }}
+          path: zircon-linux-${{ matrix.arch }}.tar.gz
+
+  windows:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025,    arch: x86_64, qt_host: windows,       qt_arch: win64_msvc2022_64,    experimental: false }
+          # Windows ARM64: natywny Qt dla ARM64 jest nowszy i bywa kapryśny – zadanie eksperymentalne.
+          - { runner: windows-11-arm,  arch: arm64,  qt_host: windows_arm64, qt_arch: win64_msvc2022_arm64, experimental: true }
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: ${{ matrix.qt_host }}
+          arch: ${{ matrix.qt_arch }}
+          cache: true
+      - run: cargo build --release
+      - name: Paczka (windeployqt)
+        shell: pwsh
+        run: |
+          $N = "zircon-windows-${{ matrix.arch }}"
+          New-Item -ItemType Directory $N | Out-Null
+          Copy-Item target/release/zirconctl.exe, target/release/zircon-gui.exe, README.md $N/
+          windeployqt --release --qmldir zircon-gui/qml --no-translations --no-system-d3d-compiler "$N/zircon-gui.exe"
+          Compress-Archive -Path $N -DestinationPath "$N.zip"
+      - name: Instalator (Inno Setup)
+        shell: pwsh
+        run: |
+          $N = "zircon-windows-${{ matrix.arch }}"
+          $vc = if ("${{ matrix.arch }}" -eq "arm64") { "arm64" } else { "x64" }
+          # Microsoft Visual C++ Runtime - instalator uruchomi go tylko, gdy w systemie brakuje aktualnej wersji
+          Invoke-WebRequest "https://aka.ms/vs/17/release/vc_redist.$vc.exe" -OutFile "vc_redist.$vc.exe"
+          # najnowszy Inno Setup (obraz runnera może mieć starszy albo żadnego)
+          if (Get-Command choco -ErrorAction SilentlyContinue) {
+            choco upgrade innosetup -y --no-progress
+          }
+          $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue |
+                  Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $iscc) {
+            Invoke-WebRequest "https://jrsoftware.org/download.php/is.exe" -OutFile innosetup.exe
+            Start-Process innosetup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS" -Wait
+            $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          }
+          Write-Host "Inno Setup: $($iscc.FullName)"
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          & $iscc.FullName "/DAppVersion=$ver" "/DArch=${{ matrix.arch }}" "/DSourceDir=$PWD\$N" `
+            "/DVCRedist=$PWD\vc_redist.$vc.exe" "/O$PWD" packaging\windows\zircon.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC: błąd $LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zircon-windows-${{ matrix.arch }}
+          path: |
+            zircon-windows-${{ matrix.arch }}.zip
+            zircon-windows-${{ matrix.arch }}-setup.exe
+
+  macos:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15-intel, arch: x86_64, experimental: false }
+          # macOS ARM64: GitHub bywa bez wolnych maszyn - wtedy wydanie powstaje bez tej paczki
+          - { runner: macos-15,       arch: arm64,  experimental: true }
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          cache: true
+      - run: cargo build --release
+      - name: Pakiet .app + .dmg (macdeployqt)
+        run: |
+          VER=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          APP="Zircon XIII.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/release/zircon-gui target/release/zirconctl "$APP/Contents/MacOS/"
+          sed "s/@VERSION@/$VER/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+          macdeployqt "$APP" -qmldir=zircon-gui/qml -always-overwrite
+          # podpis ad-hoc (bez konta Apple Developer) – wystarcza, by aplikacja się uruchamiała
+          codesign --force --deep --sign - "$APP"
+          N=zircon-macos-${{ matrix.arch }}
+          mkdir dmg && mv "$APP" dmg/ && ln -s /Applications dmg/Applications && cp README.md dmg/
+          hdiutil create -volname "Zircon XIII" -srcfolder dmg -ov -format UDZO $N.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zircon-macos-${{ matrix.arch }}
+          path: zircon-macos-${{ matrix.arch }}.dmg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*

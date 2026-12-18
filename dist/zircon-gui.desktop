@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Zircon XIII
+Comment=Ustawienia myszy Genesis Zircon XIII
+Comment[en]=Settings for the Genesis Zircon XIII mouse
+Exec=zircon-gui
+Icon=input-mouse
+Terminal=false
+Categories=Settings;HardwareSettings;Qt;
+Keywords=mouse;dpi;rgb;genesis;zircon;mysz;

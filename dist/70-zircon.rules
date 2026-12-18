@@ -1,0 +1,4 @@
+# Genesis Zircon XIII – dostęp do konfiguracji bez sudo
+# odbiornik 2.4 GHz i kabel USB-C
+KERNEL=="hidraw*", ATTRS{idVendor}=="25a7", ATTRS{idProduct}=="fa7c", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="25a7", ATTRS{idProduct}=="fa7b", TAG+="uaccess"

@@ -1,0 +1,11 @@
+[package]
+name = "zirconctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Sterowanie myszą Genesis Zircon XIII z terminala"
+
+[dependencies]
+zircon-core = { path = "../zircon-core" }
+serde_json = "1"

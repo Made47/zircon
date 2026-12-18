@@ -1,0 +1,17 @@
+[package]
+name = "zircon-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Protokół konfiguracji myszy Genesis Zircon XIII (Linux, Windows, macOS)"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+# Windows i macOS: hidapi (Windows: natywny backend w Ruście, macOS: IOKit)
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
