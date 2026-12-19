@@ -1,0 +1,46 @@
+# Paczki Linux budowane przez cargo-packager (https://github.com/crabnebula-dev/cargo-packager):
+#   .deb       – Ubuntu 24.04 / Debian (Qt 6 z systemu, zależności dopisuje CI do deb-depends.txt)
+#   .AppImage  – wszystko w jednym pliku (Qt dołączone przez linuxdeploy-plugin-qt)
+#   pacman     – .tar.gz + PKGBUILD dla Arch Linux (budowane w kontenerze Arch)
+# Ścieżki są względem tego pliku. Wersję wpisuje CI z Cargo.toml. Ręcznie (z katalogu głównego):
+#   cargo build --release
+#   cargo packager -c packaging/linux/Packager.toml -f deb      # albo appimage / pacman
+
+name = "zircon-gui"
+product-name = "Zircon XIII"
+version = "0.0.0"
+identifier = "pl.zircon.gui"
+publisher = "Made47"
+homepage = "https://github.com/Made47/zircon"
+description = "Settings for the Genesis Zircon XIII mouse"
+long-description = """
+Open-source settings app for the Genesis Zircon XIII wireless mouse:
+DPI levels, polling rate, lighting, button mapping and battery level.
+Includes the zircon-gui window and the zirconctl command-line tool."""
+category = "Utility"
+license-file = "../../LICENSE"
+icons = ["../icons/*.png"]
+out-dir = "../../pkg-out"
+binaries-dir = "../../target/release"
+
+[[binaries]]
+path = "zircon-gui"
+main = true
+
+[[binaries]]
+path = "zirconctl"
+
+[deb]
+section = "utils"
+# lista pakietów (jeden w linii) – tworzy ją CI z bibliotek, których używa zircon-gui
+depends = "../../deb-depends.txt"
+# reguła udev: dostęp do myszy bez sudo (działa po ponownym podłączeniu odbiornika)
+files = { "../../dist/70-zircon.rules" = "/usr/lib/udev/rules.d/70-zircon.rules" }
+
+[appimage]
+# Qt, wtyczki i moduły QML (QML_SOURCES_PATHS, QMAKE ustawia CI)
+linuxdeployPlugins = { qt = "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage" }
+
+[pacman]
+depends = ["qt6-base", "qt6-declarative", "hicolor-icon-theme"]
+files = { "../../dist/70-zircon.rules" = "/usr/lib/udev/rules.d/70-zircon.rules" }

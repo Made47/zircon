@@ -1,7 +1,10 @@
 # Budowanie zirconctl + zircon-gui na Linux / Windows / macOS (x86-64 i ARM64).
 # Uruchamia się przy każdym pushu, ręcznie (Actions → Build → Run workflow)
 # oraz przy tagu v* (np. v1.1.0) – wtedy paczki trafiają też do GitHub Release.
-# Windows: paczka .zip (bez instalacji) i instalator -setup.exe (Inno Setup).
+# Paczki instalacyjne buduje cargo-packager (konfiguracja w packaging/<system>/Packager.toml):
+#   Linux:   .tar.gz (pliki + install.sh), .deb (Ubuntu 24.04), .AppImage, Arch Linux (PKGBUILD)
+#   Windows: .zip (bez instalacji) i instalator -setup.exe (NSIS)
+#   macOS:   .dmg z pakietem Zircon XIII.app
 name: Build
 
 on:
@@ -55,10 +58,82 @@ jobs:
           cp dist/70-zircon.rules dist/zircon-gui.desktop packaging/linux/install-bin.sh README.md $N/
           mv $N/install-bin.sh $N/install.sh
           tar czf $N.tar.gz $N
+      - name: cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+      - name: Wersja dla cargo-packager
+        run: |
+          VER=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          sed -i "s/^version = \".*\"/version = \"$VER\"/" packaging/linux/Packager.toml
+      - name: Paczka .deb (cargo-packager)
+        run: |
+          set -euo pipefail
+          # zależności: pakiety z bibliotekami, których używa zircon-gui, i moduły QML
+          { for f in $(ldd target/release/zircon-gui | awk '/=> \//{print $3}'); do
+              p=$(realpath "$f")
+              dpkg -S "$p" 2>/dev/null || dpkg -S "${p#/usr}" 2>/dev/null || true
+            done | cut -d: -f1 | sort -u
+            printf '%s\n' qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtquick \
+              qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-layouts \
+              qml6-module-qtquick-shapes qml6-module-qtquick-templates qml6-module-qtquick-window
+          } > deb-depends.txt
+          cat deb-depends.txt
+          cargo packager -c packaging/linux/Packager.toml -f deb
+          mv pkg-out/*.deb zircon-linux-${{ matrix.arch }}.deb
+      - name: Paczka .AppImage (cargo-packager + linuxdeploy-plugin-qt)
+        # ARM64: narzędzia AppImage dla ARM bywają niedostępne – nie blokuje reszty
+        continue-on-error: ${{ matrix.arch == 'aarch64' }}
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          QMAKE: /usr/bin/qmake6
+        run: |
+          set -euo pipefail
+          A=${{ matrix.arch }}
+          # AppRun i wtyczkę Qt pobieramy sami: właściwa architektura i prawa 755
+          # (appimagetool odrzuca AppRun bez prawa wykonania dla innych użytkowników)
+          T="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$T"
+          curl -fsSL -o "$T/AppRun-$A" "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-$A"
+          curl -fsSL -o "$T/linuxdeploy-plugin-qt.sh" "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-$A.AppImage"
+          chmod 755 "$T"/*
+          export QML_SOURCES_PATHS="$PWD/zircon-gui/qml"
+          cargo packager -c packaging/linux/Packager.toml -f appimage
+          mv pkg-out/*.AppImage zircon-linux-$A.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: zircon-linux-${{ matrix.arch }}
-          path: zircon-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: warn
+          path: |
+            zircon-linux-${{ matrix.arch }}.tar.gz
+            zircon-linux-${{ matrix.arch }}.deb
+            zircon-linux-${{ matrix.arch }}.AppImage
+
+  archlinux:
+    # paczka pacman budowana w kontenerze Arch – program łączy się z Qt z Arch Linux
+    needs: test
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - name: Narzędzia i Qt 6 z repozytorium Arch
+        run: pacman -Syu --noconfirm --needed base-devel git rust qt6-base qt6-declarative
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked || cargo build --release
+      - name: cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+      - name: Paczka pacman (.tar.gz + PKGBUILD)
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          VER=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          sed -i "s/^version = \".*\"/version = \"$VER\"/" packaging/linux/Packager.toml
+          cargo packager -c packaging/linux/Packager.toml -f pacman
+          N=zircon-archlinux-x86_64
+          mkdir $N
+          mv pkg-out/PKGBUILD pkg-out/*.tar.gz $N/
+          tar czf $N.tar.gz $N
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zircon-archlinux-x86_64
+          path: zircon-archlinux-x86_64.tar.gz
 
   windows:
     needs: test
@@ -88,31 +163,36 @@ jobs:
           $N = "zircon-windows-${{ matrix.arch }}"
           New-Item -ItemType Directory $N | Out-Null
           Copy-Item target/release/zirconctl.exe, target/release/zircon-gui.exe, README.md $N/
-          windeployqt --release --qmldir zircon-gui/qml --no-translations --no-system-d3d-compiler "$N/zircon-gui.exe"
+          windeployqt --release --qmldir zircon-gui/qml --no-translations --no-system-d3d-compiler --no-compiler-runtime "$N/zircon-gui.exe"
+          # Microsoft Visual C++ Runtime obok programu (bez osobnego instalatora vc_redist)
+          $crtArch = if ("${{ matrix.arch }}" -eq "arm64") { "arm64" } else { "x64" }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\$crtArch\Microsoft.VC14*.CRT" -Directory |
+                 Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $crt) { throw "Nie znaleziono bibliotek Visual C++ Runtime ($crtArch)" }
+          Write-Host "VC++ Runtime: $($crt.FullName)"
+          Copy-Item "$($crt.FullName)\*.dll" $N/
           Compress-Archive -Path $N -DestinationPath "$N.zip"
-      - name: Instalator (Inno Setup)
+      - name: cargo-packager
+        shell: pwsh
+        run: cargo install cargo-packager --version 0.11.8 --locked
+      - name: Instalator (cargo-packager, NSIS)
         shell: pwsh
         run: |
           $N = "zircon-windows-${{ matrix.arch }}"
-          $vc = if ("${{ matrix.arch }}" -eq "arm64") { "arm64" } else { "x64" }
-          # Microsoft Visual C++ Runtime - instalator uruchomi go tylko, gdy w systemie brakuje aktualnej wersji
-          Invoke-WebRequest "https://aka.ms/vs/17/release/vc_redist.$vc.exe" -OutFile "vc_redist.$vc.exe"
-          # najnowszy Inno Setup (obraz runnera może mieć starszy albo żadnego)
-          if (Get-Command choco -ErrorAction SilentlyContinue) {
-            choco upgrade innosetup -y --no-progress
-          }
-          $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue |
-                  Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $iscc) {
-            Invoke-WebRequest "https://jrsoftware.org/download.php/is.exe" -OutFile innosetup.exe
-            Start-Process innosetup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS" -Wait
-            $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          }
-          Write-Host "Inno Setup: $($iscc.FullName)"
+          $triple = if ("${{ matrix.arch }}" -eq "arm64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
+          # programy osobno, reszta (Qt, QML, wtyczki, VC++ Runtime) jako zasoby – patrz packaging/windows/Packager.toml
+          New-Item -ItemType Directory pkg-bin, pkg-res | Out-Null
+          Copy-Item "$N/*" pkg-res/ -Recurse
+          Remove-Item pkg-res/zircon-gui.exe, pkg-res/zirconctl.exe, pkg-res/README.md
+          Copy-Item "$N/zircon-gui.exe", "$N/zirconctl.exe" pkg-bin/
           $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          & $iscc.FullName "/DAppVersion=$ver" "/DArch=${{ matrix.arch }}" "/DSourceDir=$PWD\$N" `
-            "/DVCRedist=$PWD\vc_redist.$vc.exe" "/O$PWD" packaging\windows\zircon.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC: błąd $LASTEXITCODE" }
+          $cfg = "packaging/windows/Packager.toml"
+          (Get-Content $cfg -Encoding utf8) -replace '^version = ".*"', "version = `"$ver`"" | Set-Content $cfg -Encoding utf8
+          cargo packager -c $cfg -f nsis --target $triple
+          if ($LASTEXITCODE -ne 0) { throw "cargo-packager: błąd $LASTEXITCODE" }
+          Get-ChildItem pkg-out
+          Move-Item (Get-ChildItem pkg-out/*-setup.exe | Select-Object -First 1).FullName "$N-setup.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: zircon-windows-${{ matrix.arch }}
@@ -140,19 +220,16 @@ jobs:
           version: ${{ env.QT_VERSION }}
           cache: true
       - run: cargo build --release
-      - name: Pakiet .app + .dmg (macdeployqt)
+      - name: cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+      - name: Pakiet .app + .dmg (cargo-packager, macdeployqt w packaging/macos/deploy-qt.sh)
         run: |
+          set -euo pipefail
           VER=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          APP="Zircon XIII.app"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          cp target/release/zircon-gui target/release/zirconctl "$APP/Contents/MacOS/"
-          sed "s/@VERSION@/$VER/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
-          macdeployqt "$APP" -qmldir=zircon-gui/qml -always-overwrite
-          # podpis ad-hoc (bez konta Apple Developer) – wystarcza, by aplikacja się uruchamiała
-          codesign --force --deep --sign - "$APP"
-          N=zircon-macos-${{ matrix.arch }}
-          mkdir dmg && mv "$APP" dmg/ && ln -s /Applications dmg/Applications && cp README.md dmg/
-          hdiutil create -volname "Zircon XIII" -srcfolder dmg -ov -format UDZO $N.dmg
+          perl -pi -e "s/^version = \".*\"/version = \"$VER\"/" packaging/macos/Packager.toml
+          cargo packager -c packaging/macos/Packager.toml -f app,dmg
+          ls -la pkg-out
+          mv pkg-out/*.dmg zircon-macos-${{ matrix.arch }}.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: zircon-macos-${{ matrix.arch }}
@@ -160,7 +237,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos]
+    needs: [linux, archlinux, windows, macos]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4

@@ -16,3 +16,5 @@ sys-locale = "0.3"
 
 [build-dependencies]
 cxx-qt-build = "0.10"
+# ikona w zircon-gui.exe (skróty w menu Start, „Aplikacje i funkcje”) – tylko przy budowaniu dla Windows
+winresource = "0.1"

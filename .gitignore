@@ -1,2 +1,5 @@
 /target
 .qmlls.ini
+/pkg-bin
+/pkg-res
+/pkg-out

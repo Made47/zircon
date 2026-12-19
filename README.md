@@ -29,6 +29,29 @@ and every write is verified by reading it back.
 Over the 2.4 GHz receiver a sleeping mouse does not answer configuration commands –
 move it or click when the app asks you to.
 
+## Download
+
+Packages are built by GitHub Actions with [cargo-packager](https://github.com/crabnebula-dev/cargo-packager)
+(configs in `packaging/<os>/Packager.toml`) and attached to every [release](https://github.com/Made47/zircon/releases):
+
+| File | System | `zirconctl` in PATH |
+|---|---|---|
+| `zircon-windows-<arch>-setup.exe` | Windows 10/11 – installer, current user, no admin rights | optional checkbox in the installer |
+| `zircon-windows-<arch>.zip` | Windows – portable | no (run it from the folder) |
+| `zircon-macos-<arch>.dmg` | macOS 12+ – drag *Zircon XIII.app* to Applications | no, see below |
+| `zircon-linux-<arch>.deb` | Ubuntu 24.04 (uses system Qt) | yes (`/usr/bin`) |
+| `zircon-linux-<arch>.AppImage` | most Linux distributions (Qt included) | no – GUI only |
+| `zircon-archlinux-x86_64.tar.gz` | Arch Linux – unpack and run `makepkg -si` | yes (`/usr/bin`) |
+| `zircon-linux-<arch>.tar.gz` | any Linux with Qt 6 – `./install.sh` | yes (`~/.local/bin`) |
+
+The `.deb` and Arch packages install the udev rule, so the mouse works without `sudo`
+after you re-plug the receiver. With the AppImage install the rule once yourself:
+`sudo cp 70-zircon.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger`
+(the file is in `dist/`).
+
+macOS: `zirconctl` is inside the app bundle. To use it from a terminal:
+`sudo ln -s "/Applications/Zircon XIII.app/Contents/MacOS/zirconctl" /usr/local/bin/zirconctl`
+
 ## Install (Linux, from source)
 
 Fedora: `sudo dnf install cargo qt6-qtbase-devel qt6-qtdeclarative-devel`
@@ -37,8 +60,6 @@ Ubuntu/Debian: `sudo apt install cargo qt6-base-dev qt6-declarative-dev qml6-mod
 ```sh
 ./install.sh        # builds, installs to ~/.local/bin and adds the udev rule (sudo, once)
 ```
-
-Windows and macOS packages are built by GitHub Actions (`.github/workflows/build.yml`).
 
 ## Command line
 

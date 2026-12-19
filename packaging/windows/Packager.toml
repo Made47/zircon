@@ -1,0 +1,66 @@
+# Instalator Windows (NSIS) budowany przez cargo-packager:
+#   https://github.com/crabnebula-dev/cargo-packager
+#
+# Ścieżki są względem tego pliku. GitHub Actions (.github/workflows/build.yml) przed
+# uruchomieniem przygotowuje w katalogu głównym repozytorium:
+#   pkg-bin/  zircon-gui.exe i zirconctl.exe
+#   pkg-res/  pozostałe pliki z windeployqt (Qt, QML, wtyczki) i biblioteki Visual C++
+# i wpisuje poniżej wersję z Cargo.toml. Ręcznie (w PowerShell, z katalogu głównego):
+#   cargo install cargo-packager --locked
+#   cargo packager -c packaging/windows/Packager.toml -f nsis --target x86_64-pc-windows-msvc
+
+name = "zircon-gui"
+product-name = "Zircon XIII"
+version = "0.0.0"
+identifier = "pl.zircon.gui"
+publisher = "Made47"
+homepage = "https://github.com/Made47/zircon"
+description = "Genesis Zircon XIII – mouse settings"
+copyright = "MIT License"
+license-file = "../../LICENSE"
+icons = ["zircon.ico"]
+out-dir = "../../pkg-out"
+binaries-dir = "../../pkg-bin"
+formats = ["nsis"]
+
+[[binaries]]
+path = "zircon-gui"
+main = true
+
+[[binaries]]
+path = "zirconctl"
+
+[[resources]]
+src = "../../pkg-res"
+target = "."
+
+[nsis]
+# Własny szablon = szablon cargo-packager 0.11.8 + sprzątanie przy deinstalacji
+# (wpis autostartu programu i puste katalogi po plikach Qt).
+template = "nsis/installer.nsi"
+installer-icon = "zircon.ico"
+# Domyślnie dla bieżącego użytkownika, bez uprawnień administratora
+# (%LOCALAPPDATA%\Zircon XIII) – jak wcześniej w Inno Setup.
+installMode = "currentUser"
+compression = "lzma"
+# Pole „Usuń dane aplikacji” przy deinstalacji: ustawienia GUI (gui.json).
+appdata-paths = ["$APPDATA\\zircon"]
+display-language-selector = true
+languages = [
+  "English", "Polish", "Czech", "Slovak", "Ukrainian", "Russian", "Romanian", "Hungarian",
+  "Lithuanian", "Bulgarian", "Dutch", "Portuguese", "German", "French", "Spanish",
+]
+
+# cargo-packager ma własne teksty tylko dla części języków (angielski, bułgarski, holenderski,
+# francuski, hiszpański) – pozostałe są tutaj.
+[nsis.customLanguageFiles]
+Polish = "nsis/lang/Polish.nsh"
+Czech = "nsis/lang/Czech.nsh"
+Slovak = "nsis/lang/Slovak.nsh"
+Ukrainian = "nsis/lang/Ukrainian.nsh"
+Russian = "nsis/lang/Russian.nsh"
+Romanian = "nsis/lang/Romanian.nsh"
+Hungarian = "nsis/lang/Hungarian.nsh"
+Lithuanian = "nsis/lang/Lithuanian.nsh"
+Portuguese = "nsis/lang/Portuguese.nsh"
+German = "nsis/lang/German.nsh"
